@@ -156,6 +156,9 @@ class COIN_CMD(LpSolver_CMD):
         tmpLp, tmpMps, tmpSol, tmpMst = self.create_tmp_files(
             lp.name, "lp", "mps", "sol", "mst"
         )
+        # If SOS constraints are present, use LP format as MPS writer doesn't support SOS
+        if lp.sos1 or lp.sos2:
+            use_mps = False
         if use_mps:
             vs, variablesNames, constraintsNames, objectiveName = lp.writeMPS(
                 tmpMps, rename=1
