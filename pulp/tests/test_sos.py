@@ -247,5 +247,133 @@ class TestSOSConstraints(unittest.TestCase):
         self.assertEqual(len(prob.sos1[name]), 0)
 
 
+class TestSOSWithSolver(unittest.TestCase):
+    """Integration tests - actually solve problems with SOS constraints"""
+
+    def test_sos1_solver_integration(self):
+        """Test that SOS1 constraint is enforced by the solver"""
+        from pulp import PULP_CBC_CMD
+
+        # Skip if CBC is not available
+        solver = PULP_CBC_CMD(msg=0)
+        if not solver.available():
+            self.skipTest("CBC solver not available")
+
+        # Create a maximization problem where without SOS1,
+        # optimal would be all variables at their upper bound
+        prob = LpProblem("test_sos1_solve", LpMaximize)
+        x1 = LpVariable("x1", lowBound=0, upBound=10)
+        x2 = LpVariable("x2", lowBound=0, upBound=10)
+        x3 = LpVariable("x3", lowBound=0, upBound=10)
+
+        # Maximize sum
+        prob += x1 + x2 + x3, "objective"
+
+        # Add SOS1 - at most one can be non-zero
+        prob.addSOS1([x1, x2, x3], name="sos1_constraint")
+
+        # Solve
+        prob.solve(solver)
+
+        # Check that only one variable is non-zero
+        non_zero_count = sum(1 for v in [x1, x2, x3] if v.varValue and v.varValue > 0.001)
+        self.assertLessEqual(non_zero_count, 1,
+                            "SOS1 constraint violated - more than 1 variable is non-zero")
+
+        # Should pick one variable at its max (10)
+        self.assertAlmostEqual(prob.objective.value(), 10.0, places=4)
+
+    def test_sos2_solver_integration(self):
+        """Test that SOS2 constraint is enforced by the solver"""
+        from pulp import PULP_CBC_CMD
+
+        # Skip if CBC is not available
+        solver = PULP_CBC_CMD(msg=0)
+        if not solver.available():
+            self.skipTest("CBC solver not available")
+
+        # Create a maximization problem
+        prob = LpProblem("test_sos2_solve", LpMaximize)
+        y1 = LpVariable("y1", lowBound=0, upBound=10)
+        y2 = LpVariable("y2", lowBound=0, upBound=10)
+        y3 = LpVariable("y3", lowBound=0, upBound=10)
+
+        # Maximize sum
+        prob += y1 + y2 + y3, "objective"
+
+        # Add SOS2 - at most two consecutive can be non-zero
+        prob.addSOS2([y1, y2, y3], name="sos2_constraint")
+
+        # Solve
+        prob.solve(solver)
+
+        # Check at most 2 variables are non-zero
+        non_zero_vars = [(i, v.varValue) for i, v in enumerate([y1, y2, y3])
+                        if v.varValue and v.varValue > 0.001]
+        self.assertLessEqual(len(non_zero_vars), 2,
+                           "SOS2 constraint violated - more than 2 variables are non-zero")
+
+        # If 2 are non-zero, they must be consecutive
+        if len(non_zero_vars) == 2:
+            indices = sorted([i for i, _ in non_zero_vars])
+            self.assertEqual(indices[1] - indices[0], 1,
+                           "SOS2 constraint violated - non-consecutive variables are non-zero")
+
+        # Should pick two consecutive variables at max (20)
+        self.assertAlmostEqual(prob.objective.value(), 20.0, places=4)
+
+    def test_sos2_piecewise_linear(self):
+        """Test SOS2 for piecewise linear approximation"""
+        from pulp import PULP_CBC_CMD
+
+        # Skip if CBC is not available
+        solver = PULP_CBC_CMD(msg=0)
+        if not solver.available():
+            self.skipTest("CBC solver not available")
+
+        # Piecewise linear function example
+        prob = LpProblem("piecewise", LpMinimize)
+
+        # Breakpoints
+        breakpoints = [0, 10, 20, 30]
+        costs = [0, 5, 15, 30]  # Cost at each breakpoint
+
+        # Lambda variables for SOS2
+        lambdas = [LpVariable(f"lambda_{i}", lowBound=0, upBound=1)
+                  for i in range(len(breakpoints))]
+
+        # Output variables
+        x = LpVariable("x", lowBound=0)
+        cost = LpVariable("cost", lowBound=0)
+
+        # SOS2 constraint
+        prob.addSOS2(lambdas, name="piecewise_sos2")
+
+        # Convexity
+        prob += lpSum(lambdas) == 1, "convexity"
+
+        # Define x and cost
+        prob += x == lpSum([lambdas[i] * breakpoints[i] for i in range(len(breakpoints))]), "x_def"
+        prob += cost == lpSum([lambdas[i] * costs[i] for i in range(len(breakpoints))]), "cost_def"
+
+        # Require x = 15 (between breakpoints 1 and 2)
+        prob += x == 15, "target"
+
+        # Minimize cost
+        prob += cost, "objective"
+
+        # Solve
+        prob.solve(solver)
+
+        # Check solution
+        self.assertEqual(prob.status, 1, "Problem should be optimal")
+        self.assertAlmostEqual(x.varValue, 15.0, places=4)
+
+        # Cost at x=15 should be interpolated between costs at 10 and 20
+        # 15 is halfway between 10 and 20, so cost should be (5+15)/2 = 10
+        expected_cost = 5 + (15 - 10) / (20 - 10) * (15 - 5)
+        self.assertAlmostEqual(cost.varValue, expected_cost, places=4)
+
+
 if __name__ == "__main__":
     unittest.main()
