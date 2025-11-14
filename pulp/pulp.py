@@ -1842,6 +1842,127 @@ class LpProblem:
         self.modifiedConstraints.append(constraint)
         self.addVariables(constraint.keys())
 
+    def addSOS(
+        self,
+        variables: dict[LpVariable, float] | Iterable[LpVariable],
+        sos_type: int,
+        name: str | None = None,
+    ):
+        """
+        Adds a Special Ordered Set (SOS) constraint to the problem.
+
+        SOS constraints restrict which variables in a set can take non-zero values:
+        - SOS1: At most one variable in the set can be non-zero
+        - SOS2: At most two variables in the set can be non-zero, and they must be consecutive
+                in the ordering given by the weights
+
+        :param variables: Either a dictionary mapping variables to weights (numeric values that
+                         define the ordering), or an iterable of variables (weights will be
+                         assigned as 0, 1, 2, ...)
+        :param sos_type: Type of SOS constraint (1 or 2)
+        :param name: Name for the SOS constraint (optional, will be auto-generated if not provided)
+        :return: The name of the added SOS constraint
+
+        Example::
+
+            # Create variables
+            x1 = LpVariable("x1", lowBound=0)
+            x2 = LpVariable("x2", lowBound=0)
+            x3 = LpVariable("x3", lowBound=0)
+
+            # Add SOS1 constraint - at most one can be non-zero
+            prob.addSOS([x1, x2, x3], sos_type=1, name="sos1_constraint")
+
+            # Add SOS2 constraint with custom weights
+            prob.addSOS({x1: 0.5, x2: 1.0, x3: 2.5}, sos_type=2)
+        """
+        if sos_type not in (1, 2):
+            raise ValueError("sos_type must be 1 or 2")
+
+        # Convert iterable to dict with sequential weights
+        if not isinstance(variables, dict):
+            variables = {v: float(i) for i, v in enumerate(variables)}
+
+        # Validate all variables are LpVariable instances
+        for v in variables.keys():
+            if not isinstance(v, LpVariable):
+                raise TypeError(
+                    f"All variables must be LpVariable instances, got {type(v)}"
+                )
+
+        # Generate name if not provided
+        if name is None:
+            name = f"_SOS{sos_type}_{len(self.sos1) + len(self.sos2)}_"
+
+        # Check for duplicate names
+        if name in self.sos1 or name in self.sos2:
+            raise const.PulpError(f"SOS constraint name already exists: {name}")
+
+        # Add to appropriate dictionary
+        if sos_type == 1:
+            self.sos1[name] = variables
+        else:
+            self.sos2[name] = variables
+
+        # Add variables to the problem
+        self.addVariables(variables.keys())
+
+        return name
+
+    def addSOS1(
+        self, variables: dict[LpVariable, float] | Iterable[LpVariable], name: str | None = None
+    ):
+        """
+        Adds a Special Ordered Set of type 1 (SOS1) constraint to the problem.
+
+        In an SOS1 constraint, at most one variable in the set can take a non-zero value.
+
+        :param variables: Either a dictionary mapping variables to weights (numeric values that
+                         define the ordering), or an iterable of variables (weights will be
+                         assigned as 0, 1, 2, ...)
+        :param name: Name for the SOS constraint (optional, will be auto-generated if not provided)
+        :return: The name of the added SOS1 constraint
+
+        Example::
+
+            # Create variables
+            x1 = LpVariable("x1", lowBound=0)
+            x2 = LpVariable("x2", lowBound=0)
+            x3 = LpVariable("x3", lowBound=0)
+
+            # Add SOS1 constraint - at most one can be non-zero
+            prob.addSOS1([x1, x2, x3], name="sos1_constraint")
+        """
+        return self.addSOS(variables, sos_type=1, name=name)
+
+    def addSOS2(
+        self, variables: dict[LpVariable, float] | Iterable[LpVariable], name: str | None = None
+    ):
+        """
+        Adds a Special Ordered Set of type 2 (SOS2) constraint to the problem.
+
+        In an SOS2 constraint, at most two variables in the set can take non-zero values,
+        and if two are non-zero, they must be consecutive in the ordering defined by the weights.
+        This is commonly used for piecewise linear approximations.
+
+        :param variables: Either a dictionary mapping variables to weights (numeric values that
+                         define the ordering), or an iterable of variables (weights will be
+                         assigned as 0, 1, 2, ...)
+        :param name: Name for the SOS constraint (optional, will be auto-generated if not provided)
+        :return: The name of the added SOS2 constraint
+
+        Example::
+
+            # Create variables for piecewise linear function
+            lambda1 = LpVariable("lambda1", lowBound=0, upBound=1)
+            lambda2 = LpVariable("lambda2", lowBound=0, upBound=1)
+            lambda3 = LpVariable("lambda3", lowBound=0, upBound=1)
+
+            # Add SOS2 constraint - at most two consecutive variables can be non-zero
+            prob.addSOS2([lambda1, lambda2, lambda3], name="sos2_piecewise")
+        """
+        return self.addSOS(variables, sos_type=2, name=name)
+
     def setObjective(self, obj):
         """
         Sets the input variable as the objective function. Used in Columnwise Modelling
